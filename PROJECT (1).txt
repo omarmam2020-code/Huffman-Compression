@@ -1,0 +1,253 @@
+#include <bits/stdc++.h>
+using namespace std;
+
+struct Node {
+    char ch;
+    int freq;
+    Node* left;
+    Node* right;
+
+    Node(char c, int f) : ch(c), freq(f), left(nullptr), right(nullptr) {}
+    Node(int f, Node* l, Node* r) : ch('\0'), freq(f), left(l), right(r) {}
+};
+
+struct Compare {
+    bool operator()(Node* a, Node* b) {
+        return a->freq > b->freq;
+    }
+};
+
+class HuffmanCoder {
+private:
+    unordered_map<char, string> codes;
+
+    void buildCodes(Node* root, const string& path) {
+        if (!root) return;
+        if (!root->left && !root->right) {
+            codes[root->ch] = (path.empty() ? "0" : path);
+            return;
+        }
+        buildCodes(root->left, path + "0");
+        buildCodes(root->right, path + "1");
+    }
+
+    Node* buildTreeFromFreq(const unordered_map<char, int>& freqMap) {
+        priority_queue<Node*, vector<Node*>, Compare> pq;
+        for (auto& p : freqMap) pq.push(new Node(p.first, p.second));
+        if (pq.empty()) return nullptr;
+        while (pq.size() > 1) {
+            Node* left = pq.top(); pq.pop();
+            Node* right = pq.top(); pq.pop();
+            Node* parent = new Node(left->freq + right->freq, left, right);
+            pq.push(parent);
+        }
+        return pq.top();
+    }
+
+    void serializeTree(Node* root, string& out) {
+        if (!root) { out += "#,"; return; }
+        if (!root->left && !root->right) {
+            out += "L" + to_string((unsigned char)root->ch) + ",";
+            return;
+        }
+        out += "I,";
+        serializeTree(root->left, out);
+        serializeTree(root->right, out);
+    }
+
+    Node* deserializeTree(const string& data, size_t& idx) {
+        if (idx >= data.size()) return nullptr;
+        if (data[idx] == '#') { idx += 2; return nullptr; }
+        if (data[idx] == 'L') {
+            idx++;
+            string num;
+            while (idx < data.size() && data[idx] != ',') num += data[idx++];
+            if (idx < data.size() && data[idx] == ',') idx++;
+            char ch = static_cast<char>(stoi(num));
+            return new Node(ch, 0);
+        }
+        if (data[idx] == 'I') {
+            idx += 2;
+            Node* root = new Node('\0', 0);
+            root->left = deserializeTree(data, idx);
+            root->right = deserializeTree(data, idx);
+            return root;
+        }
+        return nullptr;
+    }
+
+    string packBits(const string& bits) {
+        string bytes;
+        unsigned char current = 0;
+        int count = 0;
+        for (char bit : bits) {
+            current <<= 1;
+            if (bit == '1') current |= 1;
+            count++;
+            if (count == 8) {
+                bytes.push_back(static_cast<char>(current));
+                current = 0; count = 0;
+            }
+        }
+        if (count > 0) {
+            current <<= (8 - count);
+            bytes.push_back(static_cast<char>(current));
+        }
+        return bytes;
+    }
+
+    string unpackBits(const string& bytes, int validBits) {
+        string bits;
+        int total = 0;
+        for (unsigned char c : bytes) {
+            for (int i = 7; i >= 0 && total < validBits; --i) {
+                bits += ((c >> i) & 1) ? '1' : '0';
+                total++;
+            }
+        }
+        return bits;
+    }
+
+    void freeTree(Node* root) {
+        if (!root) return;
+        freeTree(root->left);
+        freeTree(root->right);
+        delete root;
+    }
+
+public:
+    void compressFile(const string& inputFile, const string& outputFile) {
+        ifstream in(inputFile, ios::binary);
+        if (!in) { cout << "Cannot open input file.\n"; return; }
+        string content((istreambuf_iterator<char>(in)), istreambuf_iterator<char>());
+        in.close();
+
+        unordered_map<char, int> freqMap;
+        for (char c : content) freqMap[c]++;
+
+        Node* root = buildTreeFromFreq(freqMap);
+        if (!root) { cout << "Empty file.\n"; return; }
+
+        codes.clear();
+        buildCodes(root, "");
+
+        string encodedBits;
+        for (char c : content) encodedBits += codes[c];
+
+        cout << "Encoded binary stream:\n" << encodedBits << "\n\n";
+
+        int validBits = (int)encodedBits.size();
+        string packedData = packBits(encodedBits);
+
+        string treeString;
+        serializeTree(root, treeString);
+
+        ofstream out(outputFile, ios::binary);
+        if (!out) { cout << "Cannot open output file.\n"; freeTree(root); return; }
+        out << treeString << "!" << validBits << "!" << packedData;
+        out.close();
+
+        cout << "Compression complete.\n";
+        freeTree(root);
+    }
+
+    void decompressFile(const string& inputFile, const string& outputFile) {
+        ifstream in(inputFile, ios::binary);
+        if (!in) { cout << "Cannot open compressed file.\n"; return; }
+        string fileData((istreambuf_iterator<char>(in)), istreambuf_iterator<char>());
+        in.close();
+
+        size_t pos1 = fileData.find('!');
+        if (pos1 == string::npos) { cout << "Invalid file format.\n"; return; }
+        size_t pos2 = fileData.find('!', pos1 + 1);
+        if (pos2 == string::npos) { cout << "Invalid file format.\n"; return; }
+
+        string treeString = fileData.substr(0, pos1);
+        int validBits = stoi(fileData.substr(pos1 + 1, pos2 - pos1 - 1));
+        string packedData = fileData.substr(pos2 + 1);
+
+        size_t idx = 0;
+        Node* root = deserializeTree(treeString, idx);
+        if (!root) { cout << "Failed to rebuild tree.\n"; return; }
+
+        string bits = unpackBits(packedData, validBits);
+        cout << "Decoded binary stream:\n" << bits << "\n\n";
+
+        ofstream out(outputFile, ios::binary);
+        if (!out) { cout << "Cannot open output file.\n"; freeTree(root); return; }
+
+        Node* cur = root;
+        for (char bit : bits) {
+            cur = (bit == '0') ? cur->left : cur->right;
+            if (!cur->left && !cur->right) {
+                out.put(cur->ch);
+                cur = root;
+            }
+        }
+
+        out.close();
+        freeTree(root);
+        cout << "Decompression complete.\n";
+    }
+
+    // ✅ Image compression/decompression using same Huffman logic
+    void compressImage(const string& inputImage, const string& outputFile) {
+        cout << "Compressing image...\n";
+        compressFile(inputImage, outputFile);
+    }
+
+    void decompressImage(const string& inputFile, const string& outputImage) {
+        cout << "Decompressing image...\n";
+        decompressFile(inputFile, outputImage);
+    }
+};
+
+int main() {
+    HuffmanCoder coder;
+    int choice;
+
+    cout << "==============================\n";
+    cout << " Huffman Encoding Project\n";
+    cout << "==============================\n";
+    cout << "1. Compress File\n";
+    cout << "2. Decompress File\n";
+    cout << "3. Image Compression\n";
+    cout << "4. Image Decompression\n";
+    cout << "Choose an option: ";
+    cin >> choice;
+    cin.ignore();
+
+    if (choice == 1) {
+        string inputFile, outputFile;
+        cout << "Enter input file name: ";
+        getline(cin, inputFile);
+        cout << "Enter output compressed file name: ";
+        getline(cin, outputFile);
+        coder.compressFile(inputFile, outputFile);
+    } else if (choice == 2) {
+        string inputFile, outputFile;
+        cout << "Enter compressed file name: ";
+        getline(cin, inputFile);
+        cout << "Enter output decompressed file name: ";
+        getline(cin, outputFile);
+        coder.decompressFile(inputFile, outputFile);
+    } else if (choice == 3) {
+        string inputImage, outputCompressed;
+        cout << "Enter input image file name: ";
+        getline(cin, inputImage);
+        cout << "Enter output compressed image file name: ";
+        getline(cin, outputCompressed);
+        coder.compressImage(inputImage, outputCompressed);
+    } else if (choice == 4) {
+        string inputCompressed, outputImage;
+        cout << "Enter compressed image file name: ";
+        getline(cin, inputCompressed);
+        cout << "Enter output decompressed image file name: ";
+        getline(cin, outputImage);
+        coder.decompressImage(inputCompressed, outputImage);
+    } else {
+        cout << "Invalid option.\n";
+    }
+
+    return 0;
+}
